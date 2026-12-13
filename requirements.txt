@@ -1,0 +1,4 @@
+pycryptodome
+pytest
+argon2-cffi
+streamlit
