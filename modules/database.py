@@ -124,6 +124,8 @@ def initialize_database():
                 ciphertext TEXT NOT NULL,
                 authentication_tag TEXT NOT NULL,
                 signature TEXT NOT NULL,
+                message_uuid TEXT,
+                message_hash TEXT,
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                 FOREIGN KEY (sender_id) REFERENCES users(id),
                 FOREIGN KEY (receiver_id) REFERENCES users(id)
@@ -139,12 +141,24 @@ def initialize_database():
             for column in columns
         }
 
-        if "sender_encrypted_aes_key" not in column_info:
+        added_columns = {
+            "sender_encrypted_aes_key": "BLOB",
+            "message_uuid": "TEXT",
+            "message_hash": "TEXT",
+        }
 
-            connection.execute("""
-                ALTER TABLE messages
-                ADD COLUMN sender_encrypted_aes_key BLOB
-            """)
+        missing_columns = [
+            name for name in added_columns
+            if name not in column_info
+        ]
+
+        if missing_columns:
+
+            for name in missing_columns:
+                connection.execute(
+                    f"ALTER TABLE messages "
+                    f"ADD COLUMN {name} {added_columns[name]}"
+                )
 
             columns = connection.execute(
                 "PRAGMA table_info(messages)"
@@ -186,6 +200,8 @@ def initialize_database():
                     ciphertext TEXT NOT NULL,
                     authentication_tag TEXT NOT NULL,
                     signature TEXT NOT NULL,
+                    message_uuid TEXT,
+                    message_hash TEXT,
                     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                     FOREIGN KEY (sender_id) REFERENCES users(id),
                     FOREIGN KEY (receiver_id) REFERENCES users(id)
@@ -212,9 +228,11 @@ def initialize_database():
                         ciphertext,
                         authentication_tag,
                         signature,
+                        message_uuid,
+                        message_hash,
                         created_at
                     )
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """, (
                     values["id"],
                     values["sender_id"],
@@ -225,6 +243,8 @@ def initialize_database():
                     encoded_values["ciphertext"],
                     encoded_values["authentication_tag"],
                     encoded_values["signature"],
+                    values["message_uuid"],
+                    values["message_hash"],
                     values["created_at"],
                 ))
 
@@ -234,6 +254,17 @@ def initialize_database():
                 ALTER TABLE messages_new
                 RENAME TO messages
             """)
+
+        # A message copied into a second row is refused by this index.
+        # Creating it fails if someone removed it and copied a row. The app
+        # must still start then: get_conversation marks the copy.
+        try:
+            connection.execute("""
+                CREATE UNIQUE INDEX IF NOT EXISTS idx_messages_uuid
+                ON messages (message_uuid)
+            """)
+        except sqlite3.IntegrityError:
+            pass
 
 
 def _serialize_protected_key(protected_key: dict) -> bytes:
@@ -381,6 +412,36 @@ def get_user_keys(user_id: int):
     }
 
 
+def _as_key_bytes(value) -> bytes:
+    """Return a stored key as bytes, even if it was replaced by text."""
+
+    return value.encode("utf-8") if isinstance(value, str) else bytes(value)
+
+
+def get_public_keys(user_id: int):
+    """Retrieve only a user's public keys."""
+
+    with get_connection() as connection:
+
+        keys = connection.execute("""
+            SELECT encryption_public_key, signing_public_key
+            FROM user_keys
+            WHERE user_id = ?
+        """, (user_id,)).fetchone()
+
+    if keys is None:
+        return None
+
+    return {
+        "encryption_public_key": _as_key_bytes(
+            keys["encryption_public_key"]
+        ),
+        "signing_public_key": _as_key_bytes(
+            keys["signing_public_key"]
+        )
+    }
+
+
 def get_all_users(exclude_user_id: int = None) -> list:
     """Retrieve registered users, optionally excluding one user."""
 
@@ -414,7 +475,10 @@ def save_message(
     ciphertext: bytes,
     authentication_tag: bytes,
     signature: bytes,
-    sender_encrypted_aes_key: bytes = None
+    sender_encrypted_aes_key: bytes = None,
+    message_uuid: str = None,
+    message_hash: str = None,
+    created_at: str = None
 ) -> int:
     """Store a message using Base64 TEXT for cryptographic fields."""
 
@@ -429,9 +493,15 @@ def save_message(
                 nonce,
                 ciphertext,
                 authentication_tag,
-                signature
+                signature,
+                message_uuid,
+                message_hash,
+                created_at
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (
+                ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+                COALESCE(?, CURRENT_TIMESTAMP)
+            )
         """, (
             sender_id,
             receiver_id,
@@ -440,7 +510,10 @@ def save_message(
             _encode_message_value(nonce),
             _encode_message_value(ciphertext),
             _encode_message_value(authentication_tag),
-            _encode_message_value(signature)
+            _encode_message_value(signature),
+            message_uuid,
+            message_hash,
+            created_at
         ))
 
         return cursor.lastrowid
@@ -452,7 +525,8 @@ def get_conversation(user1_id: int, user2_id: int) -> list:
 
     Decode each message independently. A corrupted message is returned
     with a marker so it does not prevent the rest of the conversation
-    from loading.
+    from loading. A repeated message_uuid is marked as a duplicate, in
+    case someone removed the unique index and copied a row.
     """
 
     with get_connection() as connection:
@@ -473,6 +547,7 @@ def get_conversation(user1_id: int, user2_id: int) -> list:
         )).fetchall()
 
     messages = []
+    seen_uuids = set()
 
     for row in rows:
 
@@ -491,9 +566,30 @@ def get_conversation(user1_id: int, user2_id: int) -> list:
             message = dict(row)
             message["_corrupted"] = True
 
+        message_uuid = message["message_uuid"]
+
+        message["_duplicate"] = message_uuid in seen_uuids
+
+        if message_uuid is not None:
+            seen_uuids.add(message_uuid)
+
         messages.append(message)
 
     return messages
+
+
+def message_exists(message_uuid: str) -> bool:
+    """Check whether a message with this unique ID is already stored."""
+
+    with get_connection() as connection:
+
+        row = connection.execute("""
+            SELECT 1
+            FROM messages
+            WHERE message_uuid = ?
+        """, (message_uuid,)).fetchone()
+
+    return row is not None
 
 
 def get_message_by_id(message_id: int):

@@ -210,7 +210,7 @@ def test_unrelated_user_cannot_read_message(messaging_setup):
 def test_aes_gcm_authentication_failure(messaging_setup, monkeypatch):
     """
     Test AES-GCM integrity verification independently
-    of RSA-PSS signature verification.
+    of the SHA-256 hash and RSA-PSS signature checks.
     """
 
     alice, bob = messaging_setup
@@ -252,13 +252,14 @@ def test_aes_gcm_authentication_failure(messaging_setup, monkeypatch):
             (modified_ciphertext, message_id)
         )
 
-    # 4. Temporarily bypass RSA-PSS verification.
+    # 4. Temporarily bypass the SHA-256 and RSA-PSS checks.
     # This allows the modified ciphertext to reach AES-GCM.
-    monkeypatch.setattr(
-        messaging,
-        "verify_signature",
-        lambda *args, **kwargs: True
-    )
+    for check in ("verify_hash", "verify_signature"):
+        monkeypatch.setattr(
+            messaging,
+            check,
+            lambda *args, **kwargs: True
+        )
 
     # 5. AES-GCM must reject the modified ciphertext.
     with pytest.raises(MessageAuthenticationError):

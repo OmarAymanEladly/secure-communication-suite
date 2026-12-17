@@ -21,6 +21,17 @@ def generate_key_pair() -> tuple[bytes, bytes]:
     return public_key, private_key
 
 
+def derive_public_key(private_key_pem: bytes) -> bytes:
+    """Return the PEM-encoded public key belonging to a private key."""
+
+    private_key = RSA.import_key(private_key_pem)
+
+    if not private_key.has_private():
+        raise ValueError("A private RSA key is required.")
+
+    return private_key.public_key().export_key(format="PEM")
+
+
 def encrypt_key(aes_key: bytes, public_key_pem: bytes) -> bytes:
     """
     Encrypt a 256-bit AES key using RSA-OAEP with SHA-256.

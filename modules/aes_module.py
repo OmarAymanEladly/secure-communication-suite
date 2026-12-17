@@ -10,9 +10,16 @@ def generate_key() -> bytes:
     return get_random_bytes(32)
 
 
-def encrypt_message(plaintext: str, key: bytes) -> dict:
+def encrypt_message(
+    plaintext: str,
+    key: bytes,
+    associated_data: bytes = b""
+) -> dict:
     """
     Encrypt a plaintext message using AES-256-GCM.
+
+    The associated data is authenticated but not encrypted. Decryption
+    fails unless exactly the same associated data is supplied.
 
     Returns:
         Dictionary containing nonce, ciphertext and tag.
@@ -27,6 +34,7 @@ def encrypt_message(plaintext: str, key: bytes) -> dict:
     nonce = get_random_bytes(12)
 
     cipher = AES.new(key, AES.MODE_GCM, nonce=nonce)
+    cipher.update(associated_data)
 
     ciphertext, tag = cipher.encrypt_and_digest(
         plaintext.encode("utf-8")
@@ -43,7 +51,8 @@ def decrypt_message(
     ciphertext: bytes,
     key: bytes,
     nonce: bytes,
-    tag: bytes
+    tag: bytes,
+    associated_data: bytes = b""
 ) -> str:
     """
     Decrypt an AES-GCM encrypted message.
@@ -54,6 +63,7 @@ def decrypt_message(
         raise ValueError("AES-256 requires a 32-byte key.")
 
     cipher = AES.new(key, AES.MODE_GCM, nonce=nonce)
+    cipher.update(associated_data)
 
     plaintext = cipher.decrypt_and_verify(ciphertext, tag)
 

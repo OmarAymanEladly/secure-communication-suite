@@ -1,0 +1,5 @@
+# HTTPS protects passwords and messages between the browser and the app.
+# Create these files with: python scripts/generate_certificate.py
+[server]
+sslCertFile = "certs/cert.pem"
+sslKeyFile = "certs/key.pem"
