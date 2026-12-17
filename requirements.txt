@@ -1,4 +1,6 @@
-pycryptodome
-pytest
-argon2-cffi
-streamlit
+# Tested with Python 3.14.7 on Windows 11. Streamlit needs Python 3.11 or later.
+argon2-cffi==25.1.0
+cryptography==51.0.1
+pycryptodome==4.8.0
+pytest==9.2.0
+streamlit==1.68.0

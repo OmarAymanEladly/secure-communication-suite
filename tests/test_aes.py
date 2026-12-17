@@ -22,6 +22,8 @@ def test_encryption_decryption():
 
     encrypted = encrypt_message(message, key)
 
+    assert encrypted["ciphertext"] != message.encode("utf-8")
+
     decrypted = decrypt_message(
         encrypted["ciphertext"],
         key,

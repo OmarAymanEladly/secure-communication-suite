@@ -3,7 +3,12 @@ from Crypto.Cipher import AES
 from Crypto.Random import get_random_bytes
 from argon2.low_level import hash_secret_raw, Type
 
+from modules.hashing_module import generate_hash
 from modules.rsa_module import generate_key_pair
+
+
+class KeyIntegrityError(Exception):
+    """Raised when a user's stored keys are damaged or were replaced."""
 
 
 # Argon2id configuration
@@ -81,6 +86,25 @@ def unlock_private_key(
         raise ValueError(
             "Incorrect password or corrupted private key."
         ) from None
+
+
+def key_fingerprint(
+    encryption_public_key: bytes,
+    signing_public_key: bytes
+) -> str:
+    """
+    Return a readable SHA-256 fingerprint covering both public keys.
+
+    Two users who compare fingerprints over another channel can detect a
+    public key that was replaced in the database.
+    """
+
+    digest = generate_hash(encryption_public_key + signing_public_key)
+
+    return " ".join(
+        digest[index:index + 4]
+        for index in range(0, len(digest), 4)
+    )
 
 
 def create_user_key_bundle(password: str) -> dict:

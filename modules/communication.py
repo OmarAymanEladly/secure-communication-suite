@@ -37,7 +37,11 @@ def encrypt_for_receiver(plaintext: str, receiver_public_key: bytes) -> dict:
     }
 
 
-def decrypt_from_sender(package: dict, receiver_private_key: bytes) -> str:
+def decrypt_from_sender(
+    package: dict,
+    receiver_private_key: bytes,
+    associated_data: bytes = b""
+) -> str:
     """
     Decrypt a received hybrid-encrypted message.
 
@@ -56,7 +60,8 @@ def decrypt_from_sender(package: dict, receiver_private_key: bytes) -> str:
         package["ciphertext"],
         aes_key,
         package["nonce"],
-        package["tag"]
+        package["tag"],
+        associated_data
     )
 
     return plaintext
@@ -66,7 +71,8 @@ def decrypt_from_sender(package: dict, receiver_private_key: bytes) -> str:
 def encrypt_for_participants(
     plaintext: str,
     sender_public_key: bytes,
-    receiver_public_key: bytes
+    receiver_public_key: bytes,
+    associated_data: bytes = b""
 ) -> dict:
     """
     Encrypt one message for both sender and receiver.
@@ -79,7 +85,11 @@ def encrypt_for_participants(
     aes_key = generate_key()
 
     # Encrypt the message once
-    encrypted_message = encrypt_message(plaintext, aes_key)
+    encrypted_message = encrypt_message(
+        plaintext,
+        aes_key,
+        associated_data
+    )
 
     # Encrypt the AES key for the sender
     sender_encrypted_key = encrypt_key(
